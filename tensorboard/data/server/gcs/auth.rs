@@ -36,31 +36,31 @@ limitations under the License.
 
 use log::{debug, warn};
 use std::fmt::{self, Debug};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
-use gcp_auth::AuthenticationManager;
+use gcp_auth::TokenProvider;
 use reqwest::blocking::RequestBuilder;
 use tokio::sync::OnceCell;
 
 const SCOPES: &[&str] = &["https://www.googleapis.com/auth/cloud-platform"];
 
 /// AuthenticationManager across different threads or async tasks.
-static AUTH_MANAGER: OnceCell<AuthenticationManager> = OnceCell::const_new();
+static AUTH_MANAGER: OnceCell<Arc<dyn TokenProvider>> = OnceCell::const_new();
 
-/// Get a GCP Access Token using the `gcp_auth::AuthenticationManager`.
+/// Get a GCP Access Token using a `gcp_auth` [`TokenProvider`].
 fn get_token() -> Result<AccessToken, gcp_auth::Error> {
-    async fn authentication_manager() -> &'static AuthenticationManager {
+    async fn authentication_manager() -> &'static Arc<dyn TokenProvider> {
         AUTH_MANAGER
             .get_or_init(|| async {
-                AuthenticationManager::new()
+                gcp_auth::provider()
                     .await
                     .expect("unable to initialize authentication manager")
             })
             .await
     }
-    async fn service_account_token() -> Result<gcp_auth::Token, gcp_auth::Error> {
+    async fn service_account_token() -> Result<Arc<gcp_auth::Token>, gcp_auth::Error> {
         let manager = authentication_manager().await;
-        manager.get_token(SCOPES).await
+        manager.token(SCOPES).await
     }
 
     let token = tokio::runtime::Builder::new_current_thread()
@@ -98,9 +98,9 @@ impl TokenStore {
 mod access_token {
     use super::*;
     /// If the token data is `None`, then it is an anonymous token
-    pub struct AccessToken(Option<gcp_auth::Token>);
+    pub struct AccessToken(Option<Arc<gcp_auth::Token>>);
     impl AccessToken {
-        pub fn new(token: Option<gcp_auth::Token>) -> Self {
+        pub fn new(token: Option<Arc<gcp_auth::Token>>) -> Self {
             Self(token)
         }
 
